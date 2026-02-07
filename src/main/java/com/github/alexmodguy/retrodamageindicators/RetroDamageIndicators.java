@@ -7,63 +7,95 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
-import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
-import net.minecraft.world.phys.*;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RenderGuiOverlayEvent;
-import net.minecraftforge.client.gui.overlay.ForgeGui;
-import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
-import net.minecraftforge.entity.PartEntity;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.entity.PartEntity;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.slf4j.Logger;
 
-import java.util.Collection;
+import com.mojang.logging.LogUtils;
 
-@Mod.EventBusSubscriber(modid = "retrodamageindicators", bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.neoforged.neoforge.common.NeoForge;
+
+
+@Mod(RetroDamageIndicators.MODID)
 public class RetroDamageIndicators {
     public static final String MODID = "retrodamageindicators";
-    private static final ResourceLocation DAMAGE_INDICATOR_TEXTURE = new ResourceLocation(MODID, "textures/gui/damage_indicator.png");
-    private static final ResourceLocation DAMAGE_INDICATOR_BACKGROUND_TEXTURE = new ResourceLocation(MODID, "textures/gui/damage_indicator_background.png");
-    private static final ResourceLocation DAMAGE_INDICATOR_HEALTH_TEXTURE = new ResourceLocation(MODID, "textures/gui/damage_indicator_health.png");
+    public static final Logger LOGGER = LogUtils.getLogger();
+
+    private static final ResourceLocation DAMAGE_INDICATOR_TEXTURE = ResourceLocation.fromNamespaceAndPath(MODID, "textures/gui/damage_indicator.png");
+    private static final ResourceLocation DAMAGE_INDICATOR_BACKGROUND_TEXTURE = ResourceLocation.fromNamespaceAndPath(MODID, "textures/gui/damage_indicator_background.png");
+    private static final ResourceLocation DAMAGE_INDICATOR_HEALTH_TEXTURE = ResourceLocation.fromNamespaceAndPath(MODID, "textures/gui/damage_indicator_health.png");
     private static final Quaternionf ENTITY_ROTATION = (new Quaternionf()).rotationXYZ((float) Math.toRadians(30), (float) Math.toRadians(130), (float) Math.PI);
     private static LivingEntity damageIndicatorEntity;
     private static MobTypes currentMobType = MobTypes.UNKNOWN;
     private static int resetDamageIndicatorEntityIn = 0;
     private static boolean renderModelOnly;
 
+    public RetroDamageIndicators(IEventBus modEventBus, ModContainer modContainer) {
+        modEventBus.addListener(this::commonSetup);
+        NeoForge.EVENT_BUS.register(RetroDamageIndicators.class);
+        modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
+    }
+
+    private void commonSetup(FMLCommonSetupEvent event) {
+    }
+
+
+    public static float roundHealth(float entityHealth) {
+        return (float) (Math.round(entityHealth * 5) / 5D);
+    }
+
+    public static void spawnHurtParticles(Entity entity, float damage) {
+        double x = entity.getRandomX(1.0D);
+        double y = entity.getEyeY();
+        double z = entity.getRandomZ(1.0D);
+        Minecraft.getInstance().particleEngine.add(new DamageIndicatorParticle(Minecraft.getInstance().level, x, y, z, Math.abs(damage), damage > 0));
+    }
 
     @SubscribeEvent
-    public static void onPreRenderGuiElement(RenderGuiOverlayEvent.Pre event) {
+    public static void onPreRenderGuiElement(RenderGuiLayerEvent.Pre event) {
         if (Config.INSTANCE.hudIndicatorEnabled.get()) {
-            if (event.getOverlay().id().equals(VanillaGuiOverlay.BOSS_EVENT_PROGRESS.id()) && damageIndicatorEntity != null) {
+
+            if (event.getName().equals(VanillaGuiLayers.BOSS_OVERLAY) && damageIndicatorEntity != null) {
                 float entityHealth = Math.min(damageIndicatorEntity.getHealth(), damageIndicatorEntity.getMaxHealth());
                 float entityMaxHealth = damageIndicatorEntity.getMaxHealth();
                 float healthRatio = entityMaxHealth <= 0.0F ? 0.0F : entityHealth / entityMaxHealth;
                 float scale = Config.INSTANCE.hudIndicatorSize.get().floatValue();
-                int xOffset = Config.INSTANCE.hudIndicatorAlignLeft.get() ? Config.INSTANCE.hudIndicatorPositionX.get() : event.getWindow().getGuiScaledWidth() - (int) (208 * scale) - Config.INSTANCE.hudIndicatorPositionX.get();
-                int yOffset = Config.INSTANCE.hudIndicatorAlignTop.get() ? Config.INSTANCE.hudIndicatorPositionY.get() : event.getWindow().getGuiScaledHeight() - (int) (78 * scale) - Config.INSTANCE.hudIndicatorPositionY.get();
-                if (Minecraft.getInstance().gui instanceof ForgeGui forgeGui) {
-                    int bossBars = forgeGui.getBossOverlay().events.size();
+                int xOffset = Config.INSTANCE.hudIndicatorAlignLeft.get() ? Config.INSTANCE.hudIndicatorPositionX.get() : event.getGuiGraphics().guiWidth() - (int) (208 * scale) - Config.INSTANCE.hudIndicatorPositionX.get();
+                int yOffset = Config.INSTANCE.hudIndicatorAlignTop.get() ? Config.INSTANCE.hudIndicatorPositionY.get() : event.getGuiGraphics().guiHeight() - (int) (78 * scale) - Config.INSTANCE.hudIndicatorPositionY.get();
+                if (Minecraft.getInstance().gui instanceof Gui forgeGui) {
+                    //int bossBars = forgeGui.getBossOverlay().events.size();
+                    int bossBars = 0;
                     if (Config.INSTANCE.hudIndicatorAlignTop.get()) {
                         if (bossBars > 0) {
-                            yOffset += Math.min(event.getWindow().getGuiScaledHeight() / 3, 12 + 19 * bossBars);
+                            yOffset += Math.min(event.getGuiGraphics().guiHeight() / 3, 12 + 19 * bossBars);
                         }
                         if (!Config.INSTANCE.hudIndicatorAlignLeft.get()) {
                             int potionsActive = 0;
@@ -108,7 +140,7 @@ public class RetroDamageIndicators {
                     if ((double) biggestEntityDimension > 0.5D) {
                         renderScale /= biggestEntityDimension;
                     }
-                    renderEntityInGui(event.getGuiGraphics(), entityX, entityY, renderScale, ENTITY_ROTATION, damageIndicatorEntity, event.getPartialTick());
+                    renderEntityInGui(event.getGuiGraphics(), entityX, entityY, renderScale, ENTITY_ROTATION, damageIndicatorEntity, event.getPartialTick().getGameTimeDeltaPartialTick(true));
                 }
                 event.getGuiGraphics().disableScissor();
                 //render the second half of the entity (below y = 49)
@@ -119,7 +151,7 @@ public class RetroDamageIndicators {
                     if ((double) biggestEntityDimension > 0.5D) {
                         renderScale /= biggestEntityDimension;
                     }
-                    renderEntityInGui(event.getGuiGraphics(), entityX, entityY, renderScale, ENTITY_ROTATION, damageIndicatorEntity, event.getPartialTick());
+                    renderEntityInGui(event.getGuiGraphics(), entityX, entityY, renderScale, ENTITY_ROTATION, damageIndicatorEntity, event.getPartialTick().getGameTimeDeltaPartialTick(true));
                 }
                 event.getGuiGraphics().disableScissor();
 
@@ -219,51 +251,13 @@ public class RetroDamageIndicators {
         }
     }
 
-    public static void renderEntityInGui(GuiGraphics guiGraphics, int xPos, int yPos, float scale, Quaternionf rotation, Entity entity, float partialTicks) {
-        guiGraphics.pose().pushPose();
-        guiGraphics.pose().translate((double) xPos, (double) yPos, -60.0D);
-        guiGraphics.pose().mulPoseMatrix((new Matrix4f()).scaling(scale, scale, (-scale)));
-        guiGraphics.pose().mulPose(rotation);
-
-        Vector3f light0 = new Vector3f(1, -1.0F, -1.0F).normalize();
-        Vector3f light1 = new Vector3f(-1, 1.0F, 1.0F).normalize();
-        RenderSystem.setShaderLights(light0, light1);
-        EntityRenderDispatcher entityrenderdispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
-        entityrenderdispatcher.setRenderShadow(false);
-        if (renderModelOnly && entityrenderdispatcher.getRenderer(entity) instanceof LivingEntityRenderer livingEntityRenderer) {
-            guiGraphics.pose().translate(0, 1.5F, 0.0D);
-            guiGraphics.pose().mulPose(Axis.XP.rotationDegrees(180.0F));
-            RenderType renderType = livingEntityRenderer.getModel().renderType(livingEntityRenderer.getTextureLocation(entity));
-            livingEntityRenderer.getModel().renderToBuffer(guiGraphics.pose(), guiGraphics.bufferSource().getBuffer(renderType), 15728880, LivingEntityRenderer.getOverlayCoords((LivingEntity) entity, 0.0F), 1.0F, 1.0F, 1.0F, 1.0F);
-        } else {
-            float f = entity.yRotO + (entity.getYRot() - entity.yRotO) * partialTicks;
-            if (entity instanceof LivingEntity living) {
-                float f1 = living.yBodyRotO + (living.yBodyRot - living.yBodyRotO) * partialTicks;
-                guiGraphics.pose().mulPose(Axis.YN.rotationDegrees(-f1));
-            } else {
-                guiGraphics.pose().mulPose(Axis.YN.rotationDegrees(-f));
-            }
-            RenderSystem.runAsFancy(() -> {
-                entityrenderdispatcher.render(entity, 0.0D, 0.0D, 0.0D, 0.0F, partialTicks, guiGraphics.pose(), guiGraphics.bufferSource(), 15728880);
-            });
-        }
-        guiGraphics.flush();
-        entityrenderdispatcher.setRenderShadow(true);
-        guiGraphics.pose().popPose();
-        Lighting.setupFor3DItems();
-    }
-
-    public static float roundHealth(float entityHealth) {
-        return (float) (Math.round(entityHealth * 5) / 5D);
-    }
-
     @SubscribeEvent
-    public static void onClientTick(TickEvent.ClientTickEvent clientTickEvent) {
-        if (clientTickEvent.phase == TickEvent.Phase.START && Minecraft.getInstance().cameraEntity != null) {
+    public static void onClientTick(ClientTickEvent.Post clientTickEvent) {
+        if (Minecraft.getInstance().cameraEntity != null) {
             double maxPickDistance = Config.INSTANCE.maxDistance.get();
             double pickDistance = maxPickDistance;
-            Vec3 vec3 = Minecraft.getInstance().cameraEntity.getEyePosition(Minecraft.getInstance().getPartialTick());
-            HitResult hitResult = Minecraft.getInstance().cameraEntity.pick(pickDistance, Minecraft.getInstance().getPartialTick(), false);
+            Vec3 vec3 = Minecraft.getInstance().cameraEntity.getEyePosition(Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true));
+            HitResult hitResult = Minecraft.getInstance().cameraEntity.pick(pickDistance, Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true), false);
             LivingEntity found = null;
             if (hitResult != null && hitResult.getType() != HitResult.Type.MISS) {
                 pickDistance = hitResult.getLocation().distanceToSqr(vec3);
@@ -298,10 +292,39 @@ public class RetroDamageIndicators {
         }
     }
 
-    public static void spawnHurtParticles(Entity entity, float damage) {
-        double x = entity.getRandomX(1.0D);
-        double y = entity.getEyeY();
-        double z = entity.getRandomZ(1.0D);
-        Minecraft.getInstance().particleEngine.add(new DamageIndicatorParticle(Minecraft.getInstance().level, x, y, z, Math.abs(damage), damage > 0));
+    public static void renderEntityInGui(GuiGraphics guiGraphics, int xPos, int yPos, float scale, Quaternionf rotation, Entity entity, float partialTicks) {
+        guiGraphics.pose().pushPose();
+        guiGraphics.pose().translate((double) xPos, (double) yPos, -60.0D);
+        guiGraphics.pose().mulPose((new Matrix4f()).scaling(scale, scale, (-scale)));
+        guiGraphics.pose().mulPose(rotation);
+
+        Vector3f light0 = new Vector3f(1, -1.0F, -1.0F).normalize();
+        Vector3f light1 = new Vector3f(-1, 1.0F, 1.0F).normalize();
+        RenderSystem.setShaderLights(light0, light1);
+        EntityRenderDispatcher entityrenderdispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
+        entityrenderdispatcher.setRenderShadow(false);
+        if (renderModelOnly && entityrenderdispatcher.getRenderer(entity) instanceof LivingEntityRenderer livingEntityRenderer) {
+            guiGraphics.pose().translate(0, 1.5F, 0.0D);
+            guiGraphics.pose().mulPose(Axis.XP.rotationDegrees(180.0F));
+            RenderType renderType = livingEntityRenderer.getModel().renderType(livingEntityRenderer.getTextureLocation(entity));
+            livingEntityRenderer.getModel().renderToBuffer(guiGraphics.pose(), guiGraphics.bufferSource().getBuffer(renderType), 15728880,
+                    LivingEntityRenderer.getOverlayCoords((LivingEntity) entity, 0.0F));
+        } else {
+            float f = entity.yRotO + (entity.getYRot() - entity.yRotO) * partialTicks;
+            if (entity instanceof LivingEntity living) {
+                float f1 = living.yBodyRotO + (living.yBodyRot - living.yBodyRotO) * partialTicks;
+                guiGraphics.pose().mulPose(Axis.YN.rotationDegrees(-f1));
+            } else {
+                guiGraphics.pose().mulPose(Axis.YN.rotationDegrees(-f));
+            }
+            RenderSystem.runAsFancy(() -> {
+                entityrenderdispatcher.render(entity, 0.0D, 0.0D, 0.0D, 0.0F, partialTicks, guiGraphics.pose(), guiGraphics.bufferSource(), 15728880);
+            });
+        }
+        guiGraphics.flush();
+        entityrenderdispatcher.setRenderShadow(true);
+        guiGraphics.pose().popPose();
+        Lighting.setupFor3DItems();
     }
+
 }

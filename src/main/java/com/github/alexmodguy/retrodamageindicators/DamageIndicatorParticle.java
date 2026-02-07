@@ -14,7 +14,6 @@ import net.minecraft.core.particles.ParticleGroup;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Quaternionf;
 
 import java.util.Optional;
 

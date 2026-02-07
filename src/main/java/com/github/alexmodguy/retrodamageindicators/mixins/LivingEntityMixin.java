@@ -1,7 +1,8 @@
 package com.github.alexmodguy.retrodamageindicators.mixins;
 
+
+
 import com.github.alexmodguy.retrodamageindicators.Config;
-import com.github.alexmodguy.retrodamageindicators.RetroDamageIndicators;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -39,8 +40,8 @@ public abstract class LivingEntityMixin extends Entity {
         if (entityDataAccessor.equals(DATA_HEALTH_ID)) {
             if (level().isClientSide && Config.INSTANCE.damageParticlesEnabled.get() && lastTrackedHealth != this.getHealth()) {
                 float difference = this.getHealth() - lastTrackedHealth;
-                if (!this.isRemoved() && this.isAddedToWorld()) {
-                    RetroDamageIndicators.spawnHurtParticles(this, difference);
+                if (!this.isRemoved() && this.isAddedToLevel()) {
+                    //RetroDamageIndicators.spawnHurtParticles(this, difference);
                 }
                 lastTrackedHealth = this.getHealth();
             }
